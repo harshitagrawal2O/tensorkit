@@ -30,7 +30,7 @@ class Parameter(Tensor):
 
     def __init__(self, data: np.ndarray) -> None:
         """Wrap an array as a learnable parameter."""
-        raise NotImplementedError("Milestone 4")
+        super().__init__(data, requires_grad=True)
 
 
 class Module:
@@ -49,7 +49,10 @@ class Module:
 
     def __init__(self) -> None:
         """Initialise the parameter, buffer, and submodule registries and the training flag."""
-        raise NotImplementedError("Milestone 4")
+        self._parameters: dict[str, Parameter] = {}
+        self._buffers: dict[str, Tensor] = {}
+        self._modules: dict[str, Module] = {}
+        self._training = True
 
     # -- the forward hook ----------------------------------------------------
 
@@ -59,13 +62,13 @@ class Module:
 
     def __call__(self, *args: Any, **kwargs: Any) -> Tensor:
         """Dispatch to :meth:`forward`. Do not override -- override ``forward`` instead."""
-        raise NotImplementedError("Milestone 4")
+        return self.forward(*args, **kwargs)
 
     # -- registration --------------------------------------------------------
 
     def register_parameter(self, name: str, param: Parameter | None) -> None:
         """Register a learnable parameter under ``name``."""
-        raise NotImplementedError("Milestone 4")
+        setattr(self, name, param)
 
     def register_buffer(self, name: str, tensor: Tensor | None) -> None:
         """Register a non-learnable persistent tensor under ``name``.
@@ -74,11 +77,11 @@ class Module:
         this wrong means the optimiser applies momentum to BatchNorm's running mean, which is
         a wonderfully confusing bug: the model trains, and evaluation drifts.
         """
-        raise NotImplementedError("Milestone 4")
+        setattr(self, name, tensor)
 
     def add_module(self, name: str, module: Module | None) -> None:
         """Register a submodule under ``name``."""
-        raise NotImplementedError("Milestone 4")
+        setattr(self, name, module)
 
     def __setattr__(self, name: str, value: Any) -> None:
         """Auto-register Parameters, Tensors, and Modules assigned as attributes.
@@ -90,7 +93,17 @@ class Module:
 
         Tests: tests/test_module.py::test_attribute_assignment_registers_parameters
         """
-        raise NotImplementedError("Milestone 4")
+        if not name.startswith("_"):
+            self._parameters.pop(name, None)
+            self._buffers.pop(name, None)
+            self._modules.pop(name, None)
+            if isinstance(value, Parameter):
+                self._parameters[name] = value
+            elif isinstance(value, Tensor):
+                self._buffers[name] = value
+            elif isinstance(value, Module):
+                self._modules[name] = value
+        object.__setattr__(self, name, value)
 
     # -- traversal -----------------------------------------------------------
 
@@ -104,7 +117,8 @@ class Module:
 
         Tests: tests/test_module.py::test_weight_tying_yields_parameter_once
         """
-        raise NotImplementedError("Milestone 4")
+        for _, parameter in self.named_parameters(recurse=recurse):
+            yield parameter
 
     def named_parameters(
         self, prefix: str = "", recurse: bool = True
@@ -115,15 +129,34 @@ class Module:
         the aliasing rather than yielding it twice -- consistency with :meth:`parameters` is
         what matters.
         """
-        raise NotImplementedError("Milestone 4")
+        seen: set[int] = set()
+        for name, param in self._parameters.items():
+            if id(param) not in seen:
+                seen.add(id(param))
+                yield prefix + name, param
+        if recurse:
+            for name, module in self._modules.items():
+                for path, param in module.named_parameters(prefix + name + "."):
+                    if id(param) not in seen:
+                        seen.add(id(param))
+                        yield path, param
 
     def buffers(self, recurse: bool = True) -> Iterator[Tensor]:
         """Yield every registered buffer."""
-        raise NotImplementedError("Milestone 4")
+        yield from self._buffers.values()
+        if recurse:
+            for child in self._modules.values():
+                yield from child.buffers()
 
     def modules(self) -> Iterator[Module]:
         """Yield self and every submodule, depth-first."""
-        raise NotImplementedError("Milestone 4")
+        yield self
+        seen = {id(self)}
+        for child in self._modules.values():
+            for module in child.modules():
+                if id(module) not in seen:
+                    seen.add(id(module))
+                    yield module
 
     # -- mode ----------------------------------------------------------------
 
@@ -134,22 +167,26 @@ class Module:
         call ``eval()`` is so hard to spot: the model still produces plausible predictions,
         just noisier and with the wrong normalisation statistics (I-MOD-MODE).
         """
-        raise NotImplementedError("Milestone 4")
+        self._training = mode
+        for child in self._modules.values():
+            child.train(mode)
+        return self
 
     def eval(self) -> Module:
         """Set evaluation mode recursively. Equivalent to ``train(False)``."""
-        raise NotImplementedError("Milestone 4")
+        return self.train(False)
 
     @property
     def training(self) -> bool:
         """Whether this module is in training mode."""
-        raise NotImplementedError("Milestone 4")
+        return self._training
 
     # -- gradients -----------------------------------------------------------
 
     def zero_grad(self) -> None:
         """Set every parameter's ``.grad`` to None (I-MOD-ZERO)."""
-        raise NotImplementedError("Milestone 4")
+        for param in self.parameters():
+            param.zero_grad()
 
     # -- serialisation -------------------------------------------------------
 
